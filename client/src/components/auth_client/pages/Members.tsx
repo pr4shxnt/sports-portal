@@ -194,6 +194,8 @@ const Members = () => {
   }, [currentPages]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [memberToPromote, setMemberToPromote] = useState<User | null>(null);
+  const [selectedRole, setSelectedRole] = useState("user");
 
   const refreshMembers = async () => {
     await Promise.all(MEMBER_CATEGORIES.map(({ role }) =>
@@ -202,12 +204,11 @@ const Members = () => {
   };
 
   const handleRoleChange = async (user: User, role: string) => {
-    const label = MEMBER_CATEGORIES.find((category) => category.role === role)?.label;
-    if (!window.confirm(`Change ${user.name}'s role to ${label}?`)) return;
     setUpdatingId(user._id);
     try {
       await api.put(`/users/${user._id}`, { role });
-      toast.success("Role updated");
+      toast.success("Member role updated");
+      setMemberToPromote(null);
       if (currentUser?._id === user._id) {
         await dispatch(fetchProfile());
         return;
@@ -220,24 +221,24 @@ const Members = () => {
     }
   };
 
-  const handleToggleBan = async (user: User) => {
+  const handleDeleteMembership = async (user: User) => {
     if (
       !window.confirm(
-        `Are you sure you want to ${user.isBanned ? "restore membership for" : "revoke membership for"} ${user.name}?${user.isBanned ? " They will return as a student." : " They will lose portal access and any executive or staff role."}`,
+        `Delete ${user.name}'s membership? Their account and membership application will be removed. They will lose portal access and stop receiving club emails. They can apply again using an OTP.`,
       )
     )
       return;
     setUpdatingId(user._id);
     try {
-      await api.put(`/users/${user._id}`, { isBanned: !user.isBanned });
-      toast.success(user.isBanned ? "Membership restored" : "Membership revoked");
+      await api.delete(`/users/${user._id}`);
+      toast.success("Membership deleted");
       if (currentUser?._id === user._id) {
         await dispatch(fetchProfile());
         return;
       }
       await refreshMembers();
     } catch (err: any) {
-      toast.error(err.response?.data?.message || "Failed to update membership");
+      toast.error(err.response?.data?.message || "Failed to delete membership");
     } finally {
       setUpdatingId(null);
     }
@@ -434,7 +435,7 @@ const Members = () => {
                             </h3>
                             {user.isBanned && (
                               <span className="text-[10px] bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 px-1.5 py-0.5 rounded font-bold uppercase tracking-wider border border-red-200 dark:border-red-900/50">
-                                Revoked
+                                Suspended
                               </span>
                             )}
                           </div>
@@ -446,20 +447,17 @@ const Members = () => {
                       {isPermanentAccount(user.email) ? (
                         <p className="mt-3 text-xs font-semibold text-zinc-500">Permanent club account</p>
                       ) : canManage(user) && !user.isBanned ? (
-                        <label className="mt-3 flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400">
-                          Role
-                          <select
-                            aria-label={`Role for ${user.name}`}
-                            value={user.role}
-                            disabled={updatingId !== null}
-                            onChange={(event) => handleRoleChange(user, event.target.value)}
-                            className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white p-2 text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 disabled:opacity-50"
-                          >
-                            {MEMBER_CATEGORIES.map((category) => (
-                              <option key={category.role} value={category.role}>{category.label}</option>
-                            ))}
-                          </select>
-                        </label>
+                        <button
+                          type="button"
+                          disabled={updatingId !== null}
+                          onClick={() => {
+                            setSelectedRole(user.role);
+                            setMemberToPromote(user);
+                          }}
+                          className="mt-3 w-full rounded-lg border border-zinc-200 p-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-900 disabled:opacity-50"
+                        >
+                          Promote / change role
+                        </button>
                       ) : null}
                       <div className="mt-4 pt-3 border-t border-zinc-50 dark:border-zinc-900/50 flex items-center justify-between">
                         <div className="flex flex-col">
@@ -476,11 +474,11 @@ const Members = () => {
                         <div className="flex items-center gap-3">
                           {canManage(user) && (
                               <button
-                                onClick={() => handleToggleBan(user)}
+                                onClick={() => handleDeleteMembership(user)}
                                 disabled={updatingId !== null}
-                                className={`text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded transition-colors ${user.isBanned ? "bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-700" : "bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/40"}`}
+                                className="text-[10px] font-bold uppercase tracking-wider px-2 py-2 rounded transition-colors bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/40 disabled:opacity-50"
                               >
-                                {user.isBanned ? "Restore" : "Revoke"}
+                                Delete membership
                               </button>
                             )}
                           <a
@@ -557,6 +555,51 @@ const Members = () => {
           );
         })}
       </div>
+
+      <Modal
+        isOpen={memberToPromote !== null}
+        onClose={() => { if (updatingId === null) setMemberToPromote(null); }}
+        title="Promote or change member role"
+      >
+        <form
+          className="space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (memberToPromote) handleRoleChange(memberToPromote, selectedRole);
+          }}
+        >
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">
+            Choose a role for {memberToPromote?.name}. Their portal permissions will change immediately.
+          </p>
+          <label htmlFor="promotion-role" className="block text-sm font-semibold text-zinc-700 dark:text-zinc-200">
+            New role
+          </label>
+          <select
+            id="promotion-role"
+            value={selectedRole}
+            onChange={(event) => setSelectedRole(event.target.value)}
+            disabled={updatingId !== null}
+            className="w-full rounded-lg border border-zinc-200 bg-white p-3 text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+          >
+            {MEMBER_CATEGORIES.map((category) => (
+              <option key={category.role} value={category.role}>{category.label}</option>
+            ))}
+          </select>
+          {selectedRole === "admin" && (
+            <p className="text-sm text-zinc-600 dark:text-zinc-400">
+              Executives can manage members and club activities. Only the permanent club account can remove an executive position.
+            </p>
+          )}
+          <div className="flex gap-3 pt-2">
+            <button type="button" disabled={updatingId !== null} onClick={() => setMemberToPromote(null)} className="flex-1 rounded-xl bg-zinc-100 px-4 py-3 font-semibold text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100 disabled:opacity-50">
+              Cancel
+            </button>
+            <button type="submit" disabled={updatingId !== null || selectedRole === memberToPromote?.role} className="flex-1 rounded-xl bg-[#DD1D25] px-4 py-3 font-semibold text-white hover:bg-[#C41920] disabled:opacity-50">
+              {updatingId !== null ? "Updating..." : "Confirm role change"}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       <Modal
         isOpen={isAddModalOpen}

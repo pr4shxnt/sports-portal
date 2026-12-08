@@ -1,18 +1,21 @@
 import type { SendMailOptions, Transporter } from "nodemailer";
 import addressparser from "nodemailer/lib/addressparser/index.js";
 import User from "../models/User.js";
+import EmailSuppression from "../models/EmailSuppression.js";
 
 const normalizeEmail = (email: string) => email.trim().toLowerCase();
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export const getRevokedEmails = async (emails: string[]): Promise<Set<string>> => {
   if (!emails.length) return new Set();
+  const normalized = [...new Set(emails.map(normalizeEmail))];
+  const suppressed = await EmailSuppression.find({ email: { $in: normalized } }).select("email").lean();
   const users = await User.find({
     isBanned: true,
     email: { $in: [...new Set(emails.map(normalizeEmail))].map((email) =>
       new RegExp(`^${escapeRegex(email)}$`, "i")) },
   }).select("email").lean();
-  return new Set(users.map((user) => normalizeEmail(user.email)));
+  return new Set([...suppressed, ...users].map((user) => normalizeEmail(user.email)));
 };
 
 const parseRecipients = (input: SendMailOptions["to"]) => {

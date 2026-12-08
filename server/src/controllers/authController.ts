@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
-import User, { IUser } from "../models/User.js";
+import EmailSuppression from "../models/EmailSuppression.js";
+import User, { IUser, UserRole } from "../models/User.js";
 import jwt from "jsonwebtoken";
 import { isPermanentAccount } from "../utils/accountPolicy.js";
 import bcrypt from "bcryptjs";
@@ -18,11 +19,14 @@ const generateToken = (id: string) => {
 // @route   POST /api/auth/register
 // @access  Public
 export const registerUser = async (req: Request, res: Response) => {
-  const { name, email, password, role, phone, studentId } = req.body;
+  const { name, email, password, phone, studentId } = req.body;
 
   try {
     if (isPermanentAccount(email)) {
       return res.status(403).json({ message: "The club email is reserved for the permanent account." });
+    }
+    if (await EmailSuppression.exists({ email: email.trim().toLowerCase() })) {
+      return res.status(403).json({ message: "Please submit a new membership application for approval." });
     }
     const userExists = await User.findOne({ email });
 
@@ -37,7 +41,7 @@ export const registerUser = async (req: Request, res: Response) => {
       name,
       email,
       password: hashedPassword,
-      role: role || "user", // Default to user if not specified (should be restricted in prod)
+      role: UserRole.USER, // Elevated positions are assigned through member management.
       phone,
       studentId,
     });

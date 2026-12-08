@@ -63,7 +63,7 @@ export const sendOTPEmail = async (email: string, otpCode: string) => {
     `,
   };
 
-  await sendActiveMemberMail(mailOptions, getTransporter);
+  await getTransporter().sendMail(mailOptions);
   console.log(`[Email] OTP sent to ${email}`);
 };
 

@@ -1,3 +1,4 @@
+import EmailSuppression from "../models/EmailSuppression.js";
 import { isPermanentAccount } from "../utils/accountPolicy.js";
 import { Request, Response } from "express";
 import Form from "../models/Form.js";
@@ -609,6 +610,8 @@ const processRegistrationStatusUpdate = async (
       await user.save();
     }
 
+    // An explicitly approved new application reinstates club email delivery.
+    await EmailSuppression.deleteOne({ email: registration.email.trim().toLowerCase() });
     await sendUserCredentialsEmail(
       registration.email,
       generatedPassword,

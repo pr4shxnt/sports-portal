@@ -1,5 +1,9 @@
 import type { Request, Response } from "express";
 import User, { UserRole } from "../models/User.js";
+import EmailSuppression from "../models/EmailSuppression.js";
+import NotificationList from "../models/NotificationList.js";
+import MemberRegistration from "../models/MemberRegistration.js";
+import Team from "../models/Team.js";
 import bcrypt from "bcryptjs";
 import { isPermanentAccount } from "../utils/accountPolicy.js";
 import { sendUserCredentialsEmail } from "../utils/emailHelper.js";
@@ -107,6 +111,7 @@ export const createUser = async (req: Request, res: Response) => {
     });
 
     if (user) {
+      await EmailSuppression.deleteOne({ email: user.email.trim().toLowerCase() });
       // Send credentials to user's email
       await sendUserCredentialsEmail(
         email,
@@ -272,8 +277,16 @@ export const deleteUser = async (req: Request, res: Response) => {
       if (user.role === UserRole.ADMIN && !isPermanentAccount(req.user?.email || "")) {
         return res.status(403).json({ message: "Only the permanent club account can remove an executive." });
       }
+      const email = user.email.trim().toLowerCase();
+      const emailMatch = new RegExp(`^${escapeRegex(email)}$`, "i");
+      // Suppress delivery before removing the account: old invitations may still
+      // contain this email after the membership record has been deleted.
+      await EmailSuppression.updateOne({ email }, { $set: { email } }, { upsert: true });
+      await NotificationList.updateMany({}, { $pull: { emails: emailMatch } });
+      await MemberRegistration.deleteMany({ email: emailMatch });
+      await Team.updateMany({ executive: user._id }, { $unset: { executive: "" } });
       await user.deleteOne();
-      res.json({ message: "User removed" });
+      res.json({ message: "Membership deleted" });
     } else {
       res.status(404).json({ message: "User not found" });
     }

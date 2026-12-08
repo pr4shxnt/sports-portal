@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import EmailSuppression from '../dist/models/EmailSuppression.js';
+import NotificationList from '../dist/models/NotificationList.js';
+import MemberRegistration from '../dist/models/MemberRegistration.js';
+import Team from '../dist/models/Team.js';
 import User from '../dist/models/User.js';
 import { updateUser, deleteUser } from '../dist/controllers/userController.js';
 
@@ -8,23 +12,36 @@ const originalFindById = User.findById;
 async function invoke(body, { role = 'admin', email = 'member@sunway.edu.np', self = false, actorRole = 'admin', remove = false, banned = false, actorEmail = 'sportsclub@sunway.edu.np' } = {}) {
   let saved = false;
   let deleted = false;
+  const cleanup = [];
+  const originalSuppressionUpdate = EmailSuppression.updateOne;
+  const originalListsUpdate = NotificationList.updateMany;
+  const originalRegistrationsDelete = MemberRegistration.deleteMany;
+  const originalTeamsUpdate = Team.updateMany;
+  EmailSuppression.updateOne = async (...args) => { cleanup.push(['suppress', ...args]); };
+  NotificationList.updateMany = async (...args) => { cleanup.push(['unsubscribe', ...args]); };
+  MemberRegistration.deleteMany = async (...args) => { cleanup.push(['applications', ...args]); };
+  Team.updateMany = async (...args) => { cleanup.push(['teams', ...args]); };
   const user = {
     _id: 'target', name: 'Member', email, role, isBanned: banned,
     async save() { saved = true; return this; },
-    async deleteOne() { deleted = true; },
+    async deleteOne() { deleted = true; cleanup.push(['delete']); },
   };
   User.findById = async () => user;
   const req = { params: { id: 'target' }, body, user: { _id: self ? 'target' : 'actor', role: actorRole, email: actorEmail } };
   const res = { code: 200, status(code) { this.code = code; return this; }, json(data) { this.data = data; return this; } };
   try {
     await (remove ? deleteUser : updateUser)(req, res);
-    return { user, saved, deleted, res };
+    return { user, saved, deleted, res, cleanup };
   } finally {
     User.findById = originalFindById;
+    EmailSuppression.updateOne = originalSuppressionUpdate;
+    NotificationList.updateMany = originalListsUpdate;
+    MemberRegistration.deleteMany = originalRegistrationsDelete;
+    Team.updateMany = originalTeamsUpdate;
   }
 }
 
-test('membership and executive roles can be stripped from every non-permanent role', async () => {
+test('legacy suspension remains available for non-permanent accounts', async () => {
   for (const role of ['admin', 'superuser', 'moderator', 'user']) {
     const result = await invoke({ isBanned: true }, { role });
     assert.equal(result.res.code, 200);
@@ -114,4 +131,33 @@ test('other executives can still manage ordinary memberships', async () => {
   const result = await invoke({ isBanned: true }, { actorEmail: 'executive@example.com', role: 'moderator' });
   assert.equal(result.res.code, 200);
   assert.equal(result.saved, true);
+});
+
+
+test('deletion removes the account and application, unsubscribes email, and clears executive team assignments', async () => {
+  const result = await invoke({}, { remove: true, role: 'moderator', email: 'Member@Sunway.edu.np' });
+  assert.equal(result.res.code, 200);
+  assert.equal(result.saved, false);
+  assert.equal(result.deleted, true);
+  assert.deepEqual(result.cleanup.map(([action]) => action), ['suppress', 'unsubscribe', 'applications', 'teams', 'delete']);
+  assert.deepEqual(result.cleanup[0][1], { email: 'member@sunway.edu.np' });
+  assert.deepEqual(result.cleanup[0][3], { upsert: true });
+  assert.ok(result.cleanup[1][2].$pull.emails.test('MEMBER@SUNWAY.EDU.NP'));
+  assert.ok(result.cleanup[2][1].email.test('Member@Sunway.edu.np'));
+  assert.deepEqual(result.cleanup[3][1], { executive: 'target' });
+});
+
+test('authorized executives can promote students and general members', async () => {
+  for (const [role, newRole] of [['user', 'moderator'], ['user', 'admin'], ['moderator', 'admin']]) {
+    const result = await invoke({ role: newRole }, { role, actorEmail: 'executive@example.com' });
+    assert.equal(result.res.code, 200);
+    assert.equal(result.saved, true);
+    assert.equal(result.user.role, newRole);
+  }
+});
+
+test('failed authorization never writes suppression or deletes membership data', async () => {
+  const result = await invoke({}, { remove: true, actorEmail: 'executive@example.com' });
+  assert.equal(result.res.code, 403);
+  assert.deepEqual(result.cleanup, []);
 });
