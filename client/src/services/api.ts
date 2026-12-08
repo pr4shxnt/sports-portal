@@ -1,6 +1,10 @@
 import axios, { type AxiosInstance } from "axios";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+// Production requests must stay on the frontend origin so Safari accepts the
+// HttpOnly session cookie. Vercel forwards /api to the backend.
+const API_URL = import.meta.env.PROD
+  ? "/api"
+  : import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
 // Create axios instance
 const api: AxiosInstance = axios.create({

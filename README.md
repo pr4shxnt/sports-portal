@@ -79,6 +79,17 @@
 
 ---
 
+## Production API routing
+
+The frontend Vercel project must use `client` as its root directory so that
+`client/vercel.json` is applied. Production builds call `/api` on the frontend
+origin, which Vercel proxies to `https://sports-portal-sigma.vercel.app/api` before
+the SPA fallback. This keeps the HttpOnly session cookie first-party on Safari.
+`VITE_API_URL` overrides the API URL only during local development. If the backend
+deployment moves, update the proxy destination in `client/vercel.json`. Keep the
+backend's `CLIENT_URL` set to the frontend origin for CORS. After deploying this
+change, users need to sign in again to create a session on the frontend domain.
+
 ## 🛠️ Project Structure
 
 ```text
