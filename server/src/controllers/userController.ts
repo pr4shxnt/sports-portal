@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import User, { UserRole } from "../models/User.js";
 import bcrypt from "bcryptjs";
+import { isPermanentAccount } from "../utils/accountPolicy.js";
 import { sendUserCredentialsEmail } from "../utils/emailHelper.js";
 
 /** Treat search input literally: no regex syntax, no catastrophic patterns. */
@@ -84,7 +85,9 @@ export const createUser = async (req: Request, res: Response) => {
   try {
     const { name, email, password, role, phone, studentId } = req.body;
 
-    console.log(req.body);
+    if (typeof email === "string" && isPermanentAccount(email)) {
+      return res.status(403).json({ message: "The permanent club account cannot be created through member management." });
+    }
 
     const userExists = await User.findOne({ email });
     if (userExists) {
@@ -153,6 +156,37 @@ export const updateUser = async (req: Request, res: Response) => {
     const user = await User.findById(req.params.id);
 
     if (user) {
+      const isSelf = req.user?._id.toString() === user._id.toString();
+      if (req.user?.role === UserRole.USER && !isSelf) {
+        return res.status(403).json({ message: "You can only update your own profile." });
+      }
+      if (isPermanentAccount(user.email)) {
+        if (!isSelf ||
+          (req.body.email !== undefined && req.body.email !== user.email) ||
+          (req.body.role !== undefined && req.body.role !== UserRole.ADMIN) ||
+          req.body.isBanned === true) {
+          return res.status(403).json({ message: "The club account is permanent and cannot be removed, suspended, or demoted." });
+        }
+      } else if (typeof req.body.email === "string" && isPermanentAccount(req.body.email)) {
+        return res.status(403).json({ message: "The club email is reserved for the permanent account." });
+      }
+      if (req.body.role !== undefined || req.body.isBanned !== undefined) {
+        if (req.user?.role !== UserRole.ADMIN) {
+          return res.status(403).json({ message: "Only executives can manage roles or membership." });
+        }
+        if (req.body.role !== undefined && !Object.values(UserRole).includes(req.body.role)) {
+          return res.status(400).json({ message: "Invalid role." });
+        }
+        if (req.body.isBanned !== undefined && typeof req.body.isBanned !== "boolean") {
+          return res.status(400).json({ message: "Invalid membership status." });
+        }
+      }
+      if (user.role === UserRole.ADMIN && !isPermanentAccount(req.user?.email || "") &&
+        ((req.body.role !== undefined && req.body.role !== UserRole.ADMIN) ||
+          req.body.isBanned === true ||
+          (req.body.email !== undefined && req.body.email !== user.email))) {
+        return res.status(403).json({ message: "Only the permanent club account can revoke or change an executive account." });
+      }
       // RBAC Logic for update
       // Moderator can update 'user' role? Content says "Update members info".
       // We will allow Moderators to update 'user' role users.
@@ -167,7 +201,7 @@ export const updateUser = async (req: Request, res: Response) => {
       }
 
       // 7-day cooldown for self-update
-      if (req.user?._id.toString() === user._id.toString()) {
+      if (isSelf && req.body.role === undefined && req.body.isBanned === undefined) {
         const lastUpdate = user.lastProfileUpdate;
         if (lastUpdate) {
           const sevenDaysInMs = 7 * 24 * 60 * 60 * 1000;
@@ -194,18 +228,10 @@ export const updateUser = async (req: Request, res: Response) => {
       if (req.user?.role === UserRole.ADMIN) {
         user.role = req.body.role || user.role;
 
-        // Ban protection logic
         if (req.body.isBanned !== undefined) {
-          // Prevent banning Admin or Superuser
-          if (
-            user.role === UserRole.ADMIN ||
-            user.role === UserRole.SUPERUSER
-          ) {
-            return res.status(403).json({
-              message: `The role "${user.role}" is protected and cannot be banned.`,
-            });
-          }
           user.isBanned = req.body.isBanned;
+          // Restoring membership must not restore a former executive position.
+          if (user.isBanned) user.role = UserRole.USER;
         }
       }
 
@@ -240,6 +266,12 @@ export const deleteUser = async (req: Request, res: Response) => {
     const user = await User.findById(req.params.id);
 
     if (user) {
+      if (isPermanentAccount(user.email)) {
+        return res.status(403).json({ message: "The permanent club account cannot be deleted." });
+      }
+      if (user.role === UserRole.ADMIN && !isPermanentAccount(req.user?.email || "")) {
+        return res.status(403).json({ message: "Only the permanent club account can remove an executive." });
+      }
       await user.deleteOne();
       res.json({ message: "User removed" });
     } else {

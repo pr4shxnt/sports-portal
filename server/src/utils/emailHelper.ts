@@ -1,3 +1,4 @@
+import { sendActiveMemberMail, getRevokedEmails } from "./emailDelivery.js";
 import nodemailer from "nodemailer";
 
 export const getTransporter = () => {
@@ -62,7 +63,7 @@ export const sendOTPEmail = async (email: string, otpCode: string) => {
     `,
   };
 
-  await getTransporter().sendMail(mailOptions);
+  await sendActiveMemberMail(mailOptions, getTransporter);
   console.log(`[Email] OTP sent to ${email}`);
 };
 
@@ -123,7 +124,7 @@ export const sendUserCredentialsEmail = async (
   };
 
   try {
-    await getTransporter().sendMail(mailOptions);
+    await sendActiveMemberMail(mailOptions, getTransporter);
     console.log(`[Email] Credentials sent to ${email}`);
   } catch (error) {
     console.error("[Email] Failed to send credentials:", error);
@@ -165,7 +166,7 @@ export const sendMembershipApplicationEmail = async (
   };
 
   try {
-    await getTransporter().sendMail(mailOptions);
+    await sendActiveMemberMail(mailOptions, getTransporter);
     console.log(`[Email] Application confirmation sent to ${email}`);
   } catch (error) {
     console.error("[Email] Failed to send application email:", error);
@@ -232,7 +233,7 @@ export const sendMembershipStatusEmail = async (
   };
 
   try {
-    await getTransporter().sendMail(mailOptions);
+    await sendActiveMemberMail(mailOptions, getTransporter);
     console.log(`[Email] Status update sent to ${email}`);
   } catch (error) {
     console.error("[Email] Failed to send status email:", error);
@@ -310,7 +311,9 @@ export const sendMeetingInvitationEmail = async (
     process.env.SPORTS_CLUB_EMAIL ||
     "sportsclub@sunway.edu.np";
 
-  const attendeeObjects = normalizeRecipientObjects(params.allParticipants);
+  const allAttendees = normalizeRecipientObjects(params.allParticipants);
+  const revoked = await getRevokedEmails(allAttendees.map((attendee) => attendee.email));
+  const attendeeObjects = allAttendees.filter((attendee) => !revoked.has(attendee.email.trim().toLowerCase()));
   const toObjects = normalizeRecipientObjects(toInput || clubEmail);
   const ccObjects = normalizeRecipientObjects(ccInput);
   const bccObjects = normalizeRecipientObjects(bccInput);
@@ -448,7 +451,7 @@ export const sendMeetingInvitationEmail = async (
   };
 
   try {
-    await getOfficialTransporter().sendMail(mailOptions);
+    await sendActiveMemberMail(mailOptions, getOfficialTransporter);
     console.log(`[Email] Meeting invitation sent to participants via ${clubEmail}`);
   } catch (error) {
     console.error("[Email] Failed to send meeting invitation:", error);
@@ -487,7 +490,7 @@ export const sendAnnouncementEmail = async (
   };
 
   try {
-    await getTransporter().sendMail(mailOptions);
+    await sendActiveMemberMail(mailOptions, getTransporter);
     console.log(`[Email] Announcement sent to ${email}`);
   } catch (error) {
     console.error("[Email] Failed to send announcement email:", error);

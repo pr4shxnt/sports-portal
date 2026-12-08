@@ -1,3 +1,4 @@
+import { isPermanentAccount } from "../utils/accountPolicy.js";
 import { Request, Response } from "express";
 import Form from "../models/Form.js";
 import OTP from "../models/OTP.js";
@@ -562,6 +563,17 @@ const processRegistrationStatusUpdate = async (
     throw new Error(
       `Registration ${id} is already ${registration.status} and cannot be updated.`,
     );
+  }
+
+  if (status === RegistrationStatus.APPROVED && isPermanentAccount(registration.email)) {
+    throw new Error("The permanent club account cannot be changed through membership applications.");
+  }
+
+  if (status === RegistrationStatus.APPROVED) {
+    const existingAccount = await User.findOne({ email: registration.email });
+    if (existingAccount?.role === UserRole.ADMIN) {
+      throw new Error("Executive accounts must be managed by the permanent club account through member management.");
+    }
   }
 
   registration.status = status as any;

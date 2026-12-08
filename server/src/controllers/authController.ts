@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import User, { IUser } from "../models/User.js";
 import jwt from "jsonwebtoken";
+import { isPermanentAccount } from "../utils/accountPolicy.js";
 import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import { OAuth2Client } from "google-auth-library";
@@ -20,6 +21,9 @@ export const registerUser = async (req: Request, res: Response) => {
   const { name, email, password, role, phone, studentId } = req.body;
 
   try {
+    if (isPermanentAccount(email)) {
+      return res.status(403).json({ message: "The club email is reserved for the permanent account." });
+    }
     const userExists = await User.findOne({ email });
 
     if (userExists) {

@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef } from "react";
+import toast from "react-hot-toast";
 import api from "../../../services/api";
 import type { PaginatedUsersResponse } from "../../../services/user.service";
-import { useAppSelector } from "../../../store/hooks";
+import { fetchProfile } from "../../../store/slices/authSlice";
+import { useAppDispatch, useAppSelector } from "../../../store/hooks";
 import Modal from "../../ui/Modal";
 import { HeaderSkeleton, TableSkeleton } from "../../ui/Skeleton";
 
@@ -35,6 +37,8 @@ function useDebounce<T>(value: T, delay: number): T {
 
 const PAGINATED_ROLES = ["moderator", "user"];
 const ITEMS_PER_PAGE = 12;
+const isPermanentAccount = (email: string) =>
+  email.trim().toLowerCase() === "sportsclub@sunway.edu.np";
 
 // Defined outside the component so it never changes between renders
 const MEMBER_CATEGORIES = [
@@ -65,7 +69,11 @@ const MEMBER_CATEGORIES = [
 ];
 
 const Members = () => {
+  const dispatch = useAppDispatch();
   const { user: currentUser } = useAppSelector((state) => state.auth);
+  const canManage = (member: User) => currentUser?.role === "admin" &&
+    !isPermanentAccount(member.email) &&
+    (member.role !== "admin" || isPermanentAccount(currentUser.email));
   const [categoryData, setCategoryData] = useState<
     Record<string, CategoryState>
   >({});
@@ -185,23 +193,53 @@ const Members = () => {
     });
   }, [currentPages]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+
+  const refreshMembers = async () => {
+    await Promise.all(MEMBER_CATEGORIES.map(({ role }) =>
+      fetchCategoryData(role, debouncedSearchQueries[role] ?? "", currentPages[role] ?? 1),
+    ));
+  };
+
+  const handleRoleChange = async (user: User, role: string) => {
+    const label = MEMBER_CATEGORIES.find((category) => category.role === role)?.label;
+    if (!window.confirm(`Change ${user.name}'s role to ${label}?`)) return;
+    setUpdatingId(user._id);
+    try {
+      await api.put(`/users/${user._id}`, { role });
+      toast.success("Role updated");
+      if (currentUser?._id === user._id) {
+        await dispatch(fetchProfile());
+        return;
+      }
+      await refreshMembers();
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || "Failed to update role");
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
   const handleToggleBan = async (user: User) => {
     if (
       !window.confirm(
-        `Are you sure you want to ${user.isBanned ? "unban" : "ban"} ${user.name}?`,
+        `Are you sure you want to ${user.isBanned ? "restore membership for" : "revoke membership for"} ${user.name}?${user.isBanned ? " They will return as a student." : " They will lose portal access and any executive or staff role."}`,
       )
     )
       return;
+    setUpdatingId(user._id);
     try {
       await api.put(`/users/${user._id}`, { isBanned: !user.isBanned });
-      // Refresh only the affected category
-      fetchCategoryData(
-        user.role,
-        debouncedSearchQueries[user.role] ?? "",
-        currentPages[user.role] ?? 1,
-      );
+      toast.success(user.isBanned ? "Membership restored" : "Membership revoked");
+      if (currentUser?._id === user._id) {
+        await dispatch(fetchProfile());
+        return;
+      }
+      await refreshMembers();
     } catch (err: any) {
-      alert(err.response?.data?.message || "Failed to update ban status");
+      toast.error(err.response?.data?.message || "Failed to update membership");
+    } finally {
+      setUpdatingId(null);
     }
   };
 
@@ -396,7 +434,7 @@ const Members = () => {
                             </h3>
                             {user.isBanned && (
                               <span className="text-[10px] bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 px-1.5 py-0.5 rounded font-bold uppercase tracking-wider border border-red-200 dark:border-red-900/50">
-                                Banned
+                                Revoked
                               </span>
                             )}
                           </div>
@@ -405,6 +443,24 @@ const Members = () => {
                           </p>
                         </div>
                       </div>
+                      {isPermanentAccount(user.email) ? (
+                        <p className="mt-3 text-xs font-semibold text-zinc-500">Permanent club account</p>
+                      ) : canManage(user) && !user.isBanned ? (
+                        <label className="mt-3 flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400">
+                          Role
+                          <select
+                            aria-label={`Role for ${user.name}`}
+                            value={user.role}
+                            disabled={updatingId !== null}
+                            onChange={(event) => handleRoleChange(user, event.target.value)}
+                            className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white p-2 text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 disabled:opacity-50"
+                          >
+                            {MEMBER_CATEGORIES.map((category) => (
+                              <option key={category.role} value={category.role}>{category.label}</option>
+                            ))}
+                          </select>
+                        </label>
+                      ) : null}
                       <div className="mt-4 pt-3 border-t border-zinc-50 dark:border-zinc-900/50 flex items-center justify-between">
                         <div className="flex flex-col">
                           <span className="text-[10px] text-zinc-400 font-medium uppercase tracking-tight">
@@ -418,14 +474,13 @@ const Members = () => {
                           </span>
                         </div>
                         <div className="flex items-center gap-3">
-                          {currentUser?.role === "admin" &&
-                            user.role !== "admin" &&
-                            user.role !== "superuser" && (
+                          {canManage(user) && (
                               <button
                                 onClick={() => handleToggleBan(user)}
+                                disabled={updatingId !== null}
                                 className={`text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded transition-colors ${user.isBanned ? "bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-700" : "bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/40"}`}
                               >
-                                {user.isBanned ? "Unban" : "Ban"}
+                                {user.isBanned ? "Restore" : "Revoke"}
                               </button>
                             )}
                           <a

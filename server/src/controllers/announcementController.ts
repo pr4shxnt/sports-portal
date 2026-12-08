@@ -137,7 +137,7 @@ export const createAnnouncement = async (req: Request, res: Response) => {
         const list = await NotificationList.findOne({ name: "announcements" });
         if (list && list.emails.length > 0) {
           // Fetch names for these emails if possible, or just send generic
-          const users = await User.find({ email: { $in: list.emails } })
+          const users = await User.find({ email: { $in: list.emails }, isBanned: { $ne: true } })
             .select("email name")
             .lean();
           // Send in small concurrent batches instead of one at a time.
